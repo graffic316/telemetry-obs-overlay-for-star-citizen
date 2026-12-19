@@ -1,0 +1,165 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>SC Overlay</title>
+<style>
+  :root {
+    --accent: #4fd1ff;
+    --warn: #ffb547;
+    --bad: #ff5a5a;
+    --text: #e9f6ff;
+    --dim: #8fb3c7;
+    --panel: rgba(6, 16, 26, 0.72);
+  }
+  html, body { margin: 0; background: transparent; overflow: hidden; }
+  body {
+    font-family: "Segoe UI", "Rajdhani", system-ui, sans-serif;
+    color: var(--text);
+    width: 1920px; height: 1080px; position: relative;
+  }
+  #hud {
+    position: absolute; left: 32px; bottom: 32px; width: 380px;
+    background: var(--panel);
+    border-left: 3px solid var(--accent);
+    border-radius: 4px;
+    padding: 14px 18px 16px;
+    transition: opacity .4s;
+    backdrop-filter: blur(2px);
+  }
+  #hud.hidden { opacity: 0; }
+  .label { font-size: 11px; letter-spacing: .14em; text-transform: uppercase; color: var(--dim); }
+  .loc { font-size: 20px; font-weight: 600; line-height: 1.2; margin-top: 2px; }
+  .sub { font-size: 13px; color: var(--dim); margin-top: 2px; }
+  .sub .tag { color: var(--accent); }
+  .sub .crime { color: var(--bad); font-weight: 600; }
+  .row { display: flex; gap: 18px; margin-top: 12px; }
+  .stat { flex: 1; }
+  .val { font-size: 26px; font-weight: 600; font-variant-numeric: tabular-nums; line-height: 1.1; }
+  .unit { font-size: 12px; color: var(--dim); margin-left: 3px; }
+  .ship { margin-top: 12px; padding-top: 10px; border-top: 1px solid rgba(143,179,199,.25); }
+  .shipname { font-size: 15px; font-weight: 600; }
+  .bars { display: flex; gap: 10px; margin-top: 8px; }
+  .bar { flex: 1; }
+  .track { height: 5px; background: rgba(255,255,255,.12); border-radius: 3px; overflow: hidden; margin-top: 3px; }
+  .fill { height: 100%; background: var(--accent); width: 0; transition: width .3s; }
+  .fill.warn { background: var(--warn); } .fill.bad { background: var(--bad); }
+  .qt { margin-top: 10px; font-size: 14px; color: var(--accent); }
+  .status { font-size: 13px; color: var(--dim); }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<div id="hud" class="hidden">
+  <div id="offline" class="status" hidden></div>
+  <div id="live">
+    <div class="label">Location</div>
+    <div class="loc" id="loc">—</div>
+    <div class="sub" id="sub"></div>
+
+    <div id="shipBlock" class="ship" hidden>
+      <div class="shipname" id="shipname"></div>
+      <div class="row">
+        <div class="stat"><div class="label">Speed</div><div class="val"><span id="speed">0</span><span class="unit">m/s</span></div></div>
+        <div class="stat" id="altBox"><div class="label" id="altLabel">Altitude</div><div class="val"><span id="alt">—</span><span class="unit" id="altUnit">m</span></div></div>
+        <div class="stat"><div class="label">Heading</div><div class="val"><span id="hdg">—</span><span class="unit">°</span></div></div>
+      </div>
+      <div class="bars">
+        <div class="bar"><div class="label">Hull</div><div class="track"><div class="fill" id="hull"></div></div></div>
+        <div class="bar" id="shieldBar"><div class="label">Shields</div><div class="track"><div class="fill" id="shld"></div></div></div>
+        <div class="bar"><div class="label">Fuel</div><div class="track"><div class="fill" id="fuel"></div></div></div>
+      </div>
+      <div class="qt" id="qt" hidden></div>
+    </div>
+  </div>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const params = new URLSearchParams(location.search);
+const showOffline = params.has('debug'); // add ?debug to the URL to see connection status
+
+function fmtDist(m) {
+  if (m == null) return '';
+  if (m >= 1e9) return (m / 1e9).toFixed(1) + ' Gm';
+  if (m >= 1e6) return (m / 1e6).toFixed(1) + ' Mm';
+  if (m >= 1e3) return (m / 1e3).toFixed(1) + ' km';
+  return Math.round(m) + ' m';
+}
+function fmtTime(s) {
+  if (s == null) return '';
+  s = Math.max(0, Math.round(s));
+  const m = Math.floor(s / 60), r = s % 60;
+  return m ? `${m}m ${String(r).padStart(2, '0')}s` : `${r}s`;
+}
+function setBar(el, v) {
+  if (v == null) { el.parentElement.parentElement.hidden = true; return; }
+  el.parentElement.parentElement.hidden = false;
+  const p = Math.max(0, Math.min(1, v));
+  el.style.width = (p * 100).toFixed(1) + '%';
+  el.className = 'fill' + (p < 0.25 ? ' bad' : p < 0.5 ? ' warn' : '');
+}
+
+function render(d) {
+  const hud = $('hud');
+  const inGame = d.connected && d.gameState === 'GAME_STATE_IN_GAME';
+  if (!inGame) {
+    $('live').hidden = true;
+    $('offline').hidden = !showOffline;
+    $('offline').textContent = d.connected ? 'Not in game' : (d.status || 'Offline');
+    hud.classList.toggle('hidden', !showOffline);
+    return;
+  }
+  $('offline').hidden = true;
+  $('live').hidden = false;
+  hud.classList.toggle('hidden', !!d.menuOpen && !showOffline);
+
+  // Location: show the last two levels, e.g. "Hurston · Lorville"
+  const h = d.location || [];
+  $('loc').textContent = h.length ? h.slice(-2).join(' · ') : 'Unknown';
+  const sub = [];
+  if (h.length > 2) sub.push(h[0]);
+  if (d.jurisdiction) sub.push(d.jurisdiction);
+  if (d.armistice) sub.push('<span class="tag">Armistice</span>');
+  if (d.crimeStat) sub.push(`<span class="crime">CrimeStat ${d.crimeStat}</span>`);
+  $('sub').innerHTML = sub.join(' · ');
+
+  const s = d.ship;
+  $('shipBlock').hidden = !s;
+  if (!s) return;
+  $('shipname').textContent = s.name;
+  $('speed').textContent = Math.round(s.speed || 0).toLocaleString();
+
+  // Altitude: sea level if near a planet, otherwise hide
+  const alt = s.altitude;
+  $('altBox').hidden = alt == null;
+  if (alt != null) {
+    if (Math.abs(alt) >= 10000) { $('alt').textContent = (alt / 1000).toFixed(1); $('altUnit').textContent = 'km'; }
+    else { $('alt').textContent = Math.round(alt).toLocaleString(); $('altUnit').textContent = 'm'; }
+  }
+  $('hdg').textContent = s.heading != null ? String(Math.round(s.heading) % 360).padStart(3, '0') : '—';
+
+  setBar($('hull'), s.health);
+  setBar($('shld'), s.shields);
+  setBar($('fuel'), s.fuel);
+
+  const q = s.quantum;
+  const qtEl = $('qt');
+  if (q && q.state === 'QUANTUM_TRAVEL_STATE_TRAVELING') {
+    qtEl.hidden = false;
+    qtEl.textContent = `Quantum → ${q.destination || '…'}  ·  ${fmtTime(q.eta)}  ·  ${fmtDist(q.remaining)}`;
+  } else if (q && q.state === 'QUANTUM_TRAVEL_STATE_ALIGNING' && q.destination) {
+    qtEl.hidden = false;
+    qtEl.textContent = `Aligning → ${q.destination}`;
+  } else qtEl.hidden = true;
+}
+
+function start() {
+  const es = new EventSource('/events');
+  es.onmessage = e => render(JSON.parse(e.data));
+  es.onerror = () => { render({ connected: false, status: 'Bridge not running' }); };
+}
+start();
+</script>
+</body>
+</html>

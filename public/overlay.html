@@ -1,0 +1,146 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>SC Banner</title>
+<style>
+  :root {
+    --accent: #4fd1ff;
+    --warn: #ffb547;
+    --bad: #ff5a5a;
+    --text: #e9f6ff;
+    --dim: #7f9aab;
+  }
+  html, body { margin: 0; padding: 0; background: #000; overflow: hidden; }
+  body {
+    width: 100vw; height: 100vh;   /* fills whatever size the OBS Browser Source is */
+    font-family: "Segoe UI", "Rajdhani", system-ui, sans-serif;
+    color: var(--text);
+  }
+  #bar {
+    height: 100%; box-sizing: border-box; padding: 0 14px;
+    display: flex; align-items: center; gap: 0;
+    white-space: nowrap;
+  }
+  /* every section grows to share the width evenly, contents centred */
+  .seg { flex: 1 1 auto; display: flex; align-items: baseline; justify-content: center; gap: 6px; padding: 0 12px; border-left: 1px solid #222; }
+  .lbl { font-size: 10px; letter-spacing: .14em; text-transform: uppercase; color: var(--dim); }
+  .val { font-size: 18px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .unit { font-size: 11px; color: var(--dim); }
+  #loc { flex: 2 1 auto; justify-content: flex-start; min-width: 230px; overflow: hidden; border-left: 0; padding-left: 0; }
+  #shipSeg { flex: 0 1 auto; min-width: 0; max-width: 210px; overflow: hidden; }
+  #ship { overflow: hidden; text-overflow: ellipsis; }
+  #loc .val { overflow: hidden; text-overflow: ellipsis; flex: 0 1 auto; min-width: 0; }
+  #locsub { flex: 0 1 auto; min-width: 0; font-size: 12px; color: var(--dim); overflow: hidden; text-overflow: ellipsis; }
+  .tag { color: var(--accent); } .crime { color: var(--bad); font-weight: 600; }
+  .mini { display: flex; align-items: center; gap: 5px; }
+  .track { width: 34px; height: 5px; background: #222; border-radius: 3px; overflow: hidden; }
+  .fill { height: 100%; width: 0; background: var(--accent); transition: width .3s; }
+  .fill.warn { background: var(--warn); } .fill.bad { background: var(--bad); }
+  #qt .val { color: var(--accent); font-size: 15px; }
+  #status { font-size: 14px; color: var(--dim); }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<div id="bar">
+  <div id="status" hidden></div>
+
+  <div class="seg" id="loc">
+    <span class="val" id="locName">—</span>
+    <span id="locsub"></span>
+  </div>
+
+  <div class="seg" id="shipSeg" hidden><span class="val" id="ship" style="font-size:15px"></span></div>
+  <div class="seg" id="spdSeg" hidden><span class="lbl">Spd</span><span class="val" id="spd">0</span><span class="unit">m/s</span></div>
+  <div class="seg" id="altSeg" hidden><span class="lbl">Alt</span><span class="val" id="alt">—</span><span class="unit" id="altU">m</span></div>
+  <div class="seg" id="hdgSeg" hidden><span class="lbl">Hdg</span><span class="val" id="hdg">—</span><span class="unit">°</span></div>
+  <div class="seg" id="barsSeg" hidden style="gap:10px">
+    <span class="mini" id="hullB"><span class="lbl">Hull</span><span class="track"><span class="fill" id="hull" style="display:block"></span></span></span>
+    <span class="mini" id="shldB"><span class="lbl">Shd</span><span class="track"><span class="fill" id="shld" style="display:block"></span></span></span>
+    <span class="mini" id="fuelB"><span class="lbl">Fuel</span><span class="track"><span class="fill" id="fuel" style="display:block"></span></span></span>
+  </div>
+  <div class="seg" id="qt" hidden><span class="val" id="qtText"></span></div>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const showStatus = new URLSearchParams(location.search).has('debug');
+const segs = ['loc', 'shipSeg', 'spdSeg', 'altSeg', 'hdgSeg', 'barsSeg', 'qt'];
+
+function fmtDist(m) {
+  if (m == null) return '';
+  if (m >= 1e9) return (m / 1e9).toFixed(1) + ' Gm';
+  if (m >= 1e6) return (m / 1e6).toFixed(1) + ' Mm';
+  if (m >= 1e3) return (m / 1e3).toFixed(1) + ' km';
+  return Math.round(m) + ' m';
+}
+function fmtTime(s) {
+  if (s == null) return '';
+  s = Math.max(0, Math.round(s));
+  const m = Math.floor(s / 60), r = s % 60;
+  return m ? `${m}m ${String(r).padStart(2, '0')}s` : `${r}s`;
+}
+function setBar(id, v) {
+  const box = $(id + 'B');
+  box.hidden = v == null;
+  if (v == null) return;
+  const p = Math.max(0, Math.min(1, v));
+  const el = $(id);
+  el.style.width = (p * 100).toFixed(1) + '%';
+  el.className = 'fill' + (p < 0.25 ? ' bad' : p < 0.5 ? ' warn' : '');
+}
+
+function render(d) {
+  const inGame = d.connected && d.gameState === 'GAME_STATE_IN_GAME' && !d.menuOpen;
+  if (!inGame) {
+    segs.forEach(s => $(s).hidden = true);
+    $('status').hidden = !showStatus;
+    $('status').textContent = !d.connected ? (d.status || 'Offline') : d.menuOpen ? 'Menu open' : 'Not in game';
+    return; // plain black bar
+  }
+  $('status').hidden = true;
+  $('loc').hidden = false;
+
+  const h = d.location || [];
+  $('locName').textContent = h.length ? h[h.length - 1] : 'Unknown';
+  const sub = [];
+  if (h.length > 1) sub.push(h[h.length - 2]);
+  if (d.jurisdiction && !sub.includes(d.jurisdiction)) sub.push(d.jurisdiction);
+  if (d.armistice) sub.push('<span class="tag">Armistice</span>');
+  if (d.crimeStat) sub.push(`<span class="crime">CS ${d.crimeStat}</span>`);
+  $('locsub').innerHTML = sub.join(' · ');
+
+  const s = d.ship;
+  ['shipSeg', 'spdSeg', 'hdgSeg', 'barsSeg'].forEach(id => $(id).hidden = !s);
+  if (!s) { $('altSeg').hidden = true; $('qt').hidden = true; return; }
+
+  $('ship').textContent = s.name;
+  $('spd').textContent = Math.round(s.speed || 0).toLocaleString();
+  const alt = s.altitude;
+  $('altSeg').hidden = alt == null;
+  if (alt != null) {
+    if (Math.abs(alt) >= 10000) { $('alt').textContent = (alt / 1000).toFixed(1); $('altU').textContent = 'km'; }
+    else { $('alt').textContent = Math.round(alt).toLocaleString(); $('altU').textContent = 'm'; }
+  }
+  $('hdg').textContent = s.heading != null ? String(Math.round(s.heading) % 360).padStart(3, '0') : '—';
+  setBar('hull', s.health); setBar('shld', s.shields); setBar('fuel', s.fuel);
+
+  // Quantum travel replaces altitude/heading so the bar doesn't overflow
+  const q = s.quantum;
+  const qt = q && (q.state === 'QUANTUM_TRAVEL_STATE_TRAVELING' || (q.state === 'QUANTUM_TRAVEL_STATE_ALIGNING' && q.destination));
+  $('qt').hidden = !qt;
+  if (qt) {
+    $('altSeg').hidden = true; $('hdgSeg').hidden = true;
+    $('qtText').textContent = q.state === 'QUANTUM_TRAVEL_STATE_TRAVELING'
+      ? `QT → ${q.destination || '…'} · ${fmtTime(q.eta)} · ${fmtDist(q.remaining)}`
+      : `Aligning → ${q.destination}`;
+  }
+}
+
+const es = new EventSource('/events');
+es.onmessage = e => render(JSON.parse(e.data));
+es.onerror = () => render({ connected: false, status: 'Bridge not running' });
+</script>
+</body>
+</html>

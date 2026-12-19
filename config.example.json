@@ -1,0 +1,8 @@
+{
+  "gameHost": "127.0.0.1",
+  "gamePort": 2942,
+  "passphrase": "PASTE_YOUR_GAME_TELEMETRY_PASSPHRASE_HERE",
+  "overlayHost": "lan",
+  "overlayPort": 8642,
+  "units": "metric"
+}
